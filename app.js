@@ -1,4 +1,4 @@
-/* NestCut — 2D sheet nesting optimizer for a one-person sheet-metal shop.
+/* NestCut: 2D sheet nesting optimizer for a one-person sheet-metal shop.
    Plain JS, no dependencies. Data persists in localStorage; seeded demo data
    is used on first run. Packing is rectangles only, 90 degree rotation,
    shelf packing. True polygon nesting is out of scope. */
@@ -73,15 +73,21 @@ function validDb(d) {
   if (!d || !Array.isArray(d.parts) || !Array.isArray(d.remnants)) return false;
   if (!d.prices || typeof d.prices !== 'object') return false;
   var okPart = function (p) {
-    return p && typeof p.name === 'string' && MATERIALS.indexOf(p.material) >= 0 &&
+    return p && typeof p.id === 'string' && p.id !== '' && typeof p.name === 'string' && p.name !== '' &&
+      MATERIALS.indexOf(p.material) >= 0 &&
+      isFinite(p.thickness) && p.thickness > 0 &&
       isFinite(p.lengthIn) && p.lengthIn > 0 && isFinite(p.widthIn) && p.widthIn > 0 &&
-      isFinite(p.qty) && p.qty >= 1;
+      isFinite(p.qty) && p.qty >= 1 && Math.floor(p.qty) === p.qty;
   };
   var okRem = function (r) {
-    return r && MATERIALS.indexOf(r.material) >= 0 &&
+    return r && typeof r.id === 'string' && r.id !== '' && MATERIALS.indexOf(r.material) >= 0 &&
+      isFinite(r.thickness) && r.thickness > 0 &&
       isFinite(r.lengthIn) && r.lengthIn > 0 && isFinite(r.widthIn) && r.widthIn > 0;
   };
-  return d.parts.every(okPart) && d.remnants.every(okRem);
+  var okPrices = Object.keys(d.prices).every(function (k) {
+    return isFinite(d.prices[k]) && d.prices[k] >= 0;
+  });
+  return d.parts.every(okPart) && d.remnants.every(okRem) && okPrices;
 }
 
 function loadDb() {
@@ -146,7 +152,7 @@ function expandPieces(parts) {
   var out = [];
   parts.forEach(function (p) {
     for (var i = 0; i < p.qty; i++) {
-      out.push({ partId: p.id, name: p.name, l: p.lengthIn, w: p.widthIn });
+      out.push({ partId: p.id, name: p.name, l: p.lengthIn, w: p.widthIn, thickness: p.thickness });
     }
   });
   return out;
@@ -181,7 +187,7 @@ function fitsEmptySheet(piece, sheetW, sheetH, gap) {
 /* Pack as many pieces as fit on ONE sheet. Returns placements and the
    pieces that did not fit this sheet (they go on the next sheet). */
 function packOneSheet(pieces, sheetW, sheetH, gap) {
-  var shelves = []; /* { x, y, h } — h includes the gap, x advances past it */
+  var shelves = []; /* { x, y, h }: h includes the gap, x advances past it */
   var placed = [];
   var leftover = [];
   var usedH = 0;
@@ -240,7 +246,7 @@ function packPieces(pieces, sheetW, sheetH, gap, maxSheets) {
   var unplaced = [];
   var fitting = pieces.filter(function (pc) {
     var ok = fitsEmptySheet(pc, sheetW, sheetH, gap);
-    if (!ok) unplaced.push({ partId: pc.partId, name: pc.name, l: pc.l, w: pc.w, reason: 'tooBig' });
+    if (!ok) unplaced.push({ partId: pc.partId, name: pc.name, l: pc.l, w: pc.w, thickness: pc.thickness, reason: 'tooBig' });
     return ok;
   });
   var sheets = [];
@@ -252,7 +258,7 @@ function packPieces(pieces, sheetW, sheetH, gap, maxSheets) {
     var one = packOneSheet(remaining, sheetW, sheetH, gap);
     if (!one.placements.length) {
       remaining.forEach(function (pc) {
-        unplaced.push({ partId: pc.partId, name: pc.name, l: pc.l, w: pc.w, reason: 'tooBig' });
+        unplaced.push({ partId: pc.partId, name: pc.name, l: pc.l, w: pc.w, thickness: pc.thickness, reason: 'tooBig' });
       });
       remaining = [];
       break;
@@ -261,7 +267,7 @@ function packPieces(pieces, sheetW, sheetH, gap, maxSheets) {
     remaining = one.leftover;
   }
   remaining.forEach(function (pc) {
-    unplaced.push({ partId: pc.partId, name: pc.name, l: pc.l, w: pc.w, reason: 'noRoom' });
+    unplaced.push({ partId: pc.partId, name: pc.name, l: pc.l, w: pc.w, thickness: pc.thickness, reason: 'noRoom' });
   });
   return { sheets: sheets, unplaced: unplaced };
 }
@@ -288,7 +294,9 @@ function utilization(sheets, sheetW, sheetH) {
    each part causes is priced into it. Line totals are rounded to the cent,
    then the rounding drift (at most a few cents) is put on the biggest line,
    so the line totals always add up to the total cost exactly. Cost each is
-   derived from the line total, so cost each times qty equals the line. */
+   the line total divided by qty, rounded to the cent, so multiplying it
+   back by qty can differ from the line by a cent or two on odd quantities.
+   The line total is the authoritative number. */
 function allocateCosts(totalCost, placedByPart) {
   var totalArea = 0;
   placedByPart.forEach(function (row) { totalArea += row.areaEach * row.qty; });
@@ -316,8 +324,12 @@ function allocateCosts(totalCost, placedByPart) {
   return rows;
 }
 
-/* Does a part fit inside a remnant in either orientation? (No gap.) */
+/* Does a part fit inside a remnant in either orientation? (No gap.)
+   The thickness has to match: a remnant is one real offcut at one
+   thickness, and a part cut from thinner or thicker stock is not the
+   part that was asked for. */
 function fitsRemnant(part, remnant) {
+  if (Math.abs(part.thickness - remnant.thickness) > 1e-9) return false;
   return (part.lengthIn <= remnant.lengthIn && part.widthIn <= remnant.widthIn) ||
     (part.widthIn <= remnant.lengthIn && part.lengthIn <= remnant.widthIn);
 }
@@ -331,7 +343,7 @@ function sheetChoiceFromValue(value) {
     var rem = null;
     db.remnants.forEach(function (r) { if (r.id === value.slice(8)) rem = r; });
     if (rem) {
-      return { kind: 'remnant', label: 'Remnant ' + rem.lengthIn + 'x' + rem.widthIn + ' in',
+      return { kind: 'remnant', label: 'Remnant ' + rem.lengthIn + 'x' + rem.widthIn + ' in, ' + rem.thickness + '" thick',
         w: rem.lengthIn, h: rem.widthIn, remnant: rem };
     }
   }
@@ -344,15 +356,54 @@ function runNest(material, sheetValue, gap) {
   var sheet = sheetChoiceFromValue(sheetValue);
   var parts = db.parts.filter(function (p) { return p.material === material; });
   var price = db.prices[material] || 0;
-  var maxSheets = sheet.kind === 'remnant' ? 1 : Infinity;
-  var packed = packPieces(sortPieces(expandPieces(parts)), sheet.w, sheet.h, gap, maxSheets);
   var sheetArea = sheetAreaSqFt(sheet.w, sheet.h);
   var sheetCost = round2(sheetArea * price);
-  var totalCost = round2(packed.sheets.length * sheetCost);
-  var usedArea = sheetsUsedArea(packed.sheets);
-  var scrapArea = round2(packed.sheets.length * sheetArea - usedArea);
+  var sheets = [];
+  var unplaced = [];
+  if (sheet.kind === 'remnant') {
+    /* A remnant is one real offcut at one thickness: only parts of that
+       thickness can be cut from it. Parts of another thickness are
+       reported as not fitting, not silently packed onto it. */
+    var eligible = [];
+    parts.forEach(function (p) {
+      if (Math.abs(p.thickness - sheet.remnant.thickness) < 1e-9) eligible.push(p);
+    });
+    var packedRem = packPieces(sortPieces(expandPieces(eligible)), sheet.w, sheet.h, gap, 1);
+    packedRem.sheets.forEach(function (s) { s.thickness = sheet.remnant.thickness; sheets.push(s); });
+    unplaced = packedRem.unplaced;
+    parts.forEach(function (p) {
+      if (Math.abs(p.thickness - sheet.remnant.thickness) >= 1e-9) {
+        for (var i = 0; i < p.qty; i++) {
+          unplaced.push({ partId: p.id, name: p.name, l: p.lengthIn, w: p.widthIn,
+            thickness: p.thickness, reason: 'thickness' });
+        }
+      }
+    });
+  } else {
+    /* One sheet holds one thickness, so each thickness group gets its own
+       sheets. Packing two thicknesses onto one sheet would answer "how
+       many sheets" wrong: a 0.125 in sheet cannot also be the 0.063 in one. */
+    var byThickness = {};
+    parts.forEach(function (p) {
+      var key = String(p.thickness);
+      if (!byThickness[key]) byThickness[key] = [];
+      byThickness[key].push(p);
+    });
+    Object.keys(byThickness).sort(function (a, b) { return parseFloat(a) - parseFloat(b); }).forEach(function (key) {
+      var group = byThickness[key];
+      var packed = packPieces(sortPieces(expandPieces(group)), sheet.w, sheet.h, gap);
+      packed.sheets.forEach(function (s) { s.thickness = group[0].thickness; sheets.push(s); });
+      packed.unplaced.forEach(function (u) { unplaced.push(u); });
+    });
+  }
+  var totalCost = round2(sheets.length * sheetCost);
+  var usedArea = sheetsUsedArea(sheets);
+  /* Scrap area and value stay unrounded here so the identity holds: the
+     material value of the used area plus the scrap value equals the total
+     cost exactly. Rounding happens only where the numbers are displayed. */
+  var scrapArea = sheets.length * sheetArea - usedArea;
   var byPart = {};
-  packed.sheets.forEach(function (s) {
+  sheets.forEach(function (s) {
     s.placements.forEach(function (pl) {
       if (!byPart[pl.partId]) {
         var part = null;
@@ -366,11 +417,11 @@ function runNest(material, sheetValue, gap) {
   var placedRows = Object.keys(byPart).map(function (k) { return byPart[k]; });
   return {
     material: material, sheet: sheet, gap: gap, pricePerSqFt: price,
-    sheets: packed.sheets, unplaced: packed.unplaced, parts: parts,
+    sheets: sheets, unplaced: unplaced, parts: parts,
     sheetArea: sheetArea, sheetCost: sheetCost, totalCost: totalCost,
-    usedArea: round2(usedArea), scrapArea: scrapArea,
+    usedArea: usedArea, scrapArea: scrapArea,
     scrapValue: round2(scrapArea * price),
-    util: utilization(packed.sheets, sheet.w, sheet.h),
+    util: utilization(sheets, sheet.w, sheet.h),
     costs: allocateCosts(totalCost, placedRows)
   };
 }
@@ -434,7 +485,7 @@ function rebuildSelects() {
       rems.map(function (r) {
         var v = 'remnant:' + r.id;
         return '<option value="' + v + '"' + (prevSheet === v ? ' selected' : '') + '>' +
-          'Remnant ' + r.lengthIn + 'x' + r.widthIn + ' in (' + esc(r.source || 'no source') + ')</option>';
+          'Remnant ' + r.lengthIn + 'x' + r.widthIn + ' in, ' + r.thickness + '&quot; thick (' + esc(r.source || 'no source') + ')</option>';
       }).join('') + '</optgroup>';
   }
   sheetSel.innerHTML = html;
@@ -530,10 +581,11 @@ function renderNest() {
   var totalPieces = res.parts.reduce(function (a, p) { return a + p.qty; }, 0);
   var placedPieces = 0;
   res.sheets.forEach(function (s) { placedPieces += s.placements.length; });
+  var plural = res.sheets.length !== 1;
   var summary = placedPieces + ' of ' + totalPieces + ' ' + material + ' parts nested on ' +
-    res.sheets.length + ' ' + res.sheet.label + ' (' + res.sheet.w + 'x' + res.sheet.h +
+    res.sheets.length + ' ' + res.sheet.label + (plural && res.sheet.kind === 'standard' ? 's' : '') + ' (' + res.sheet.w + 'x' + res.sheet.h +
     ' in) at ' + money(res.pricePerSqFt) + ' per sq ft. ' +
-    pct(res.util) + ' of the sheet is used, ' + res.scrapArea.toFixed(2) +
+    pct(res.util) + ' of the ' + (plural ? 'sheets' : 'sheet') + ' is used, ' + res.scrapArea.toFixed(2) +
     ' sq ft is scrap worth ' + money(res.scrapValue) + '.';
   if (res.sheet.kind === 'remnant') {
     summary += ' Nesting on a remnant you already own, so no new sheet to buy. Costs above value the remnant at the material price.';
@@ -552,7 +604,8 @@ function renderNest() {
     head.className = 'sheet-head';
     head.innerHTML = '<h2>Sheet ' + (i + 1) + ' of ' + res.sheets.length + '</h2>' +
       '<span class="sheet-meta">' + sheet.placements.length + ' parts, ' +
-      used.toFixed(2) + ' of ' + res.sheetArea.toFixed(2) + ' sq ft used</span>';
+      used.toFixed(2) + ' of ' + res.sheetArea.toFixed(2) + ' sq ft used' +
+      (sheet.thickness != null ? ' &middot; ' + sheet.thickness + '&quot; thick' : '') + '</span>';
     card.appendChild(head);
     var gauge = document.createElement('div');
     gauge.className = 'gauge';
@@ -582,7 +635,10 @@ function renderNest() {
     drawSheet(canvas, sheet.placements, res.sheet.w, res.sheet.h);
   });
   if (!res.sheets.length) {
-    container.innerHTML = '<div class="card"><p class="hint">No parts in this material to nest. Add parts on the Parts view.</p></div>';
+    var emptyMsg = res.parts.length
+      ? 'No parts fit this sheet. Check the list below, or pick a bigger sheet.'
+      : 'No parts in this material to nest. Add parts on the Parts view.';
+    container.innerHTML = '<div class="card"><p class="hint">' + emptyMsg + '</p></div>';
   }
 
   var unplacedCard = $('unplacedCard');
@@ -590,17 +646,19 @@ function renderNest() {
     var counts = {};
     res.unplaced.forEach(function (pc) {
       var key = pc.partId + '|' + pc.reason;
-      counts[key] = counts[key] || { name: pc.name, l: pc.l, w: pc.w, n: 0, reason: pc.reason };
+      counts[key] = counts[key] || { name: pc.name, l: pc.l, w: pc.w, thickness: pc.thickness, n: 0, reason: pc.reason };
       counts[key].n++;
     });
     $('unplacedList').innerHTML = Object.keys(counts).map(function (k) {
       var c = counts[k];
       var why = c.reason === 'noRoom'
         ? 'No room left on this remnant:'
-        : 'Too big for this sheet:';
+        : (c.reason === 'thickness' ? 'Wrong thickness for this remnant:' : 'Too big for this sheet:');
       var tail = c.reason === 'noRoom'
         ? ' (x' + c.n + '). Nest the rest on a full sheet.'
-        : ' (x' + c.n + '). Pick a bigger sheet or a remnant.';
+        : (c.reason === 'thickness'
+          ? ' (x' + c.n + ', ' + c.thickness + '&quot; thick). This remnant is ' + res.sheet.remnant.thickness + '&quot; thick.'
+          : ' (x' + c.n + '). Pick a bigger sheet or a remnant.');
       return '<li><span class="sev out">' + why + '</span> ' + esc(c.name) + ' ' +
         c.l + 'x' + c.w + ' in' + tail + '</li>';
     }).join('');
@@ -666,23 +724,38 @@ function renderCompare() {
   var price = db.prices[material] || 0;
   var parts = db.parts.filter(function (p) { return p.material === material; });
   var totalPieces = parts.reduce(function (a, p) { return a + p.qty; }, 0);
+  /* Same thickness rule as the Nest view: each thickness group packs its
+     own sheets, so the sheet counts here match the Nest view exactly. */
+  var groups = {};
+  parts.forEach(function (p) {
+    var key = String(p.thickness);
+    if (!groups[key]) groups[key] = [];
+    groups[key].push(p);
+  });
+  var groupList = Object.keys(groups).map(function (k) { return groups[k]; });
   var rows = SHEET_SIZES.map(function (size) {
-    var packed = packPieces(sortPieces(expandPieces(parts)), size.w, size.h, 0.125);
+    var allSheets = [];
+    var unplacedCount = 0;
+    var placed = 0;
+    groupList.forEach(function (group) {
+      var packed = packPieces(sortPieces(expandPieces(group)), size.w, size.h, 0.125);
+      packed.sheets.forEach(function (s) { allSheets.push(s); });
+      unplacedCount += packed.unplaced.length;
+      packed.sheets.forEach(function (s) { placed += s.placements.length; });
+    });
     var area = sheetAreaSqFt(size.w, size.h);
     var sheetCost = round2(area * price);
-    var totalCost = round2(packed.sheets.length * sheetCost);
-    var placed = 0;
-    packed.sheets.forEach(function (s) { placed += s.placements.length; });
+    var totalCost = round2(allSheets.length * sheetCost);
     return {
-      size: size, sheets: packed.sheets.length, util: utilization(packed.sheets, size.w, size.h),
+      size: size, sheets: allSheets.length, util: utilization(allSheets, size.w, size.h),
       sheetCost: sheetCost, totalCost: totalCost,
       avgCost: placed ? round2(totalCost / placed) : 0,
-      allFit: packed.unplaced.length === 0, unplaced: packed.unplaced.length, placed: placed
+      allFit: unplacedCount === 0, unplaced: unplacedCount, placed: placed
     };
   });
   var best = null;
   rows.forEach(function (r) {
-    if (r.allFit && r.placed === totalPieces) {
+    if (totalPieces > 0 && r.allFit && r.placed === totalPieces) {
       if (!best || r.totalCost < best.totalCost ||
           (r.totalCost === best.totalCost && r.sheets < best.sheets)) best = r;
     }
@@ -770,8 +843,8 @@ function openPartModal(part) {
       widthIn: parseFloat($('fWidth').value),
       qty: parseInt($('fQty').value, 10)
     };
-    if (!next.name || !(next.thickness > 0) || !(next.lengthIn > 0) || !(next.widthIn > 0) || !(next.qty >= 1)) {
-      $('formError').textContent = 'Fill in every field with a positive number where a number belongs.';
+    if (!next.name || !(next.thickness > 0) || !(next.lengthIn > 0) || !(next.widthIn > 0) || !(next.qty >= 1) || next.qty !== Math.floor(next.qty)) {
+      $('formError').textContent = 'Fill in every field: positive numbers where a number belongs, and a whole number for quantity.';
       return;
     }
     var i = -1;

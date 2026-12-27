@@ -1,4 +1,4 @@
-# NestCut — 2D Sheet Nesting Optimizer for a Small Fab Shop
+# NestCut: 2D Sheet Nesting Optimizer for a Small Fab Shop
 
 A single-page tool for a one-person sheet-metal cutting shop to answer the
 question that decides whether a job makes money: **how many sheets do these
@@ -15,7 +15,7 @@ lets you nest straight onto a remnant instead of a fresh sheet.
 
 Try it here: https://ohbham.github.io/sheet-nesting/
 
-The demo runs entirely in your browser with sample data. Nothing is uploaded anywhere. GitHub Pages is not enabled on this repo yet, so the link above will work once Pages is turned on (Settings, Pages, deploy from the main branch).
+The demo runs entirely in your browser with sample data. Nothing is uploaded anywhere.
 
 ## Why I built this
 
@@ -44,28 +44,31 @@ restores the seeded example parts, remnants, and prices.
 
 ## Screenshots
 
-Screenshots are coming once the live demo is up.
+![NestCut nest view](screenshots/nestcut-nest.png)
 
 ## Features
 
-- **Nest** — pick a material and a sheet (or a saved remnant), set the part
+- **Nest**: pick a material and a sheet (or a saved remnant), set the part
   spacing, and see every sheet drawn to scale with each part labeled,
   a utilization gauge per sheet, total sheets, overall utilization,
   material cost, and scrap value. Parts too big for the sheet are flagged.
-- **Cost per part** — every part priced two ways: material only (zero
+  Parts are grouped by thickness, since one sheet holds one thickness;
+  parts that do not match a remnant's thickness are listed instead of
+  being packed onto it.
+- **Cost per part**: every part priced two ways: material only (zero
   scrap) and cost with scrap, where the full sheet cost is spread across
   nested parts by area. The gap between the two is what bad nesting costs.
-- **Parts** — search, filter by material, add / edit / delete parts with
+- **Parts**: search, filter by material, add / edit / delete parts with
   size, quantity, material, and thickness.
-- **Remnants** — a library of leftover offcuts with size, material, and
+- **Remnants**: a library of leftover offcuts with size, material, and
   source. Each remnant shows which current parts fit inside it, and any
   remnant can be picked as the sheet to nest onto.
-- **Compare sheet sizes** — the same parts packed onto every standard
+- **Compare sheet sizes**: the same parts packed onto every standard
   sheet size side by side: sheets needed, utilization, total cost, and
   average cost per part, with the cheapest fully fitting size marked best.
-- **Materials & prices** — price per square foot per material, all
+- **Materials & prices**: price per square foot per material, all
   editable. Every cost in the app follows from these prices.
-- **Exports** — nest summary CSV (one row per placed part, with sheet,
+- **Exports**: nest summary CSV (one row per placed part, with sheet,
   position, size, and rotation, ready to hand to the cutter) and full-data
   JSON export / import.
 
@@ -76,6 +79,12 @@ left to right on a shelf. When a piece no longer fits the shelf, a new shelf
 starts below. Each piece may rotate 90 degrees, and the packer picks the
 orientation that wastes the least room. Parts are packed sheet by sheet
 until everything fits or a part is found too big for the sheet at all.
+
+One sheet holds one thickness. When you nest a material, parts are grouped
+by thickness and each group gets its own sheets, because a 0.125 in sheet
+cannot also be the 0.063 in sheet. Nesting onto a remnant only takes parts
+of that remnant's thickness; parts of another thickness are listed as not
+fitting instead of being packed onto it.
 
 This is rectangles only. Real laser nesting also handles odd shapes,
 shared cut lines, and grain direction; none of that is in here. True polygon
@@ -113,7 +122,7 @@ prices before quoting a paying job.
 
 ## Built with
 
-Plain HTML, CSS, and JavaScript — no frameworks, no build step, no external
+Plain HTML, CSS, and JavaScript: no frameworks, no build step, no external
 fonts or libraries, so the page works offline and on GitHub Pages as-is.
 Sheet layouts are drawn on `<canvas>` by hand.
 
