@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>NestCut — 2D Sheet Nesting Optimizer for a Small Fab Shop</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <span class="brand-mark">&#9638;</span>
+      <div>
+        <strong>NestCut</strong>
+        <small>Sheet nesting optimizer</small>
+      </div>
+    </div>
+    <nav class="nav">
+      <button class="nav-btn active" data-view="nest">Nest</button>
+      <button class="nav-btn" data-view="parts">Parts</button>
+      <button class="nav-btn" data-view="remnants">Remnants</button>
+      <button class="nav-btn" data-view="compare">Compare sheet sizes</button>
+      <button class="nav-btn" data-view="materials">Materials &amp; prices</button>
+    </nav>
+    <div class="side-foot">
+      <p>Demo data lives in your browser (localStorage). Nothing is sent anywhere. Use Export / Import to move data between machines.</p>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <h1 id="viewTitle">Nest</h1>
+      <div class="top-actions">
+        <button id="exportCsvBtn" type="button">Export nest summary CSV</button>
+        <button id="exportJsonBtn" type="button">Export JSON</button>
+        <button id="importJsonBtn" type="button">Import JSON</button>
+        <input type="file" id="importFile" accept=".json,application/json" hidden>
+        <button id="resetBtn" type="button" class="danger">Reset demo data</button>
+      </div>
+    </header>
+
+    <!-- NEST -->
+    <section id="view-nest" class="view active">
+      <div class="toolbar">
+        <label for="nestMaterial">Material</label>
+        <select id="nestMaterial"></select>
+        <label for="nestSheet">Sheet</label>
+        <select id="nestSheet"></select>
+        <label for="gapInput">Part spacing (in)</label>
+        <input type="number" id="gapInput" min="0" max="1" step="0.0625" value="0.125" style="width: 90px">
+        <button id="nestBtn" type="button" class="primary">Nest parts</button>
+      </div>
+      <div class="stats">
+        <div class="stat"><span class="stat-label">Sheets needed</span><span class="stat-value" id="statSheets">–</span></div>
+        <div class="stat"><span class="stat-label">Overall utilization</span><span class="stat-value" id="statUtil">–</span></div>
+        <div class="stat warn"><span class="stat-label">Material cost</span><span class="stat-value" id="statCost">–</span></div>
+        <div class="stat danger-stat"><span class="stat-label">Scrap value</span><span class="stat-value" id="statScrap">–</span></div>
+      </div>
+      <p class="hint" id="nestSummary"></p>
+      <div id="sheetsContainer"></div>
+      <div class="card" id="unplacedCard" hidden>
+        <h2>Does not fit this sheet</h2>
+        <ul class="attention" id="unplacedList"></ul>
+      </div>
+      <div class="card">
+        <h2>Cost per part</h2>
+        <div class="table-wrap">
+          <table class="table" id="costTable">
+            <thead>
+              <tr><th>Part</th><th class="num">Qty</th><th class="num">Size (in)</th><th class="num">Area each (sq ft)</th><th class="num">Material only</th><th class="num">Cost each (with scrap)</th><th class="num">Line total</th></tr>
+            </thead>
+            <tbody id="costBody"></tbody>
+          </table>
+        </div>
+        <p class="hint">Cost each spreads the full sheet cost across nested parts by area, so it includes the scrap you pay for. Material only is the same part cut with zero scrap.</p>
+      </div>
+    </section>
+
+    <!-- PARTS -->
+    <section id="view-parts" class="view">
+      <div class="toolbar">
+        <input type="search" id="partSearch" placeholder="Search part name…" aria-label="Search parts">
+        <select id="partMaterialFilter" aria-label="Filter parts by material"></select>
+        <button id="addPartBtn" type="button" class="primary">+ Add part</button>
+      </div>
+      <div class="card table-wrap">
+        <table class="table" id="partsTable">
+          <thead>
+            <tr><th>Part</th><th>Material</th><th class="num">Thickness</th><th class="num">Length (in)</th><th class="num">Width (in)</th><th class="num">Qty</th><th class="num">Area each (sq ft)</th><th>Actions</th></tr>
+          </thead>
+          <tbody id="partsBody"></tbody>
+        </table>
+        <p class="hint">Parts are rectangles. Length and width are the flat pattern size in inches, before bending.</p>
+      </div>
+    </section>
+
+    <!-- REMNANTS -->
+    <section id="view-remnants" class="view">
+      <div class="toolbar">
+        <p class="grow">Offcuts left over from earlier nests. Nesting onto a remnant first is the cheapest sheet you will ever cut.</p>
+        <button id="addRemnantBtn" type="button" class="primary">+ Add remnant</button>
+      </div>
+      <div class="card table-wrap">
+        <table class="table" id="remnantTable">
+          <thead>
+            <tr><th>Material</th><th class="num">Thickness</th><th class="num">Length (in)</th><th class="num">Width (in)</th><th class="num">Area (sq ft)</th><th>Source</th><th>Fits these parts</th><th>Actions</th></tr>
+          </thead>
+          <tbody id="remnantBody"></tbody>
+        </table>
+        <p class="hint">Saved remnants show up as sheet choices in the Nest view, so you can nest straight onto one instead of a full sheet.</p>
+      </div>
+    </section>
+
+    <!-- COMPARE -->
+    <section id="view-compare" class="view">
+      <div class="toolbar">
+        <label for="compareMaterial">Material</label>
+        <select id="compareMaterial"></select>
+        <p class="grow">Same parts, same packing, every standard sheet size. Fewer sheets is not always cheaper: a bigger sheet can win on utilization.</p>
+      </div>
+      <div class="card table-wrap">
+        <table class="table" id="compareTable">
+          <thead>
+            <tr><th>Sheet size</th><th class="num">Sheet area (sq ft)</th><th class="num">Sheets needed</th><th class="num">Utilization</th><th class="num">Sheet cost</th><th class="num">Total material cost</th><th class="num">Avg cost / part</th><th>Best</th></tr>
+          </thead>
+          <tbody id="compareBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- MATERIALS -->
+    <section id="view-materials" class="view">
+      <div class="toolbar">
+        <p class="grow">Price per square foot drives every cost in this app. Edit any price to match what you actually pay.</p>
+      </div>
+      <div class="card table-wrap">
+        <table class="table" id="materialTable">
+          <thead>
+            <tr><th>Material</th><th class="num">Price / sq ft</th><th>Used by</th><th>Actions</th></tr>
+          </thead>
+          <tbody id="materialBody"></tbody>
+        </table>
+        <p class="hint">Prices are editable placeholders. Check them against your real supplier prices before quoting a paying job. Copper is priced high on purpose: it is volatile, and quotes on copper are only good for 7 days.</p>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div id="modalBackdrop" class="modal-backdrop hidden">
+  <div class="modal" id="modalBox" role="dialog" aria-modal="true"></div>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>
